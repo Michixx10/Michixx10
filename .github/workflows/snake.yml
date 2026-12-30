@@ -1,0 +1,47 @@
+name: Contribution snake
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  snake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Draw the snake
+        uses: Platane/snk/svg-only@d8f6715049803e982ee5ff501b6b9b7d5deeb09b # v3.5.0
+        with:
+          github_user_name: ${{ github.repository_owner }}
+          outputs: |
+            dist/snake.svg
+            dist/snake-dark.svg?palette=github-dark
+      # snk also routes the snake around the outside of the grid, and has no option to turn that off.
+      - name: Keep the snake inside the grid
+        working-directory: dist
+        shell: python
+        run: |
+          import re
+          for name in ('snake.svg', 'snake-dark.svg'):
+              svg = open(name).read()
+              # Squares are drawn 2px inside their 16px cell, and the snake moves by cell.
+              cells = [(int(x) - 2, int(y) - 2) for x, y in re.findall(r'<rect class="c[^"]*" x="(\d+)" y="(\d+)"', svg)]
+              def nearest(m):
+                  x, y = float(m[1]), float(m[2])
+                  return 'translate(%dpx,%dpx)' % min(cells, key=lambda c: (c[0] - x) ** 2 + (c[1] - y) ** 2)
+              svg, moves = re.subn(r'translate\((-?[\d.]+)px,(-?[\d.]+)px\)', nearest, svg)
+              assert moves, name + ': no snake found, so snk has changed its output'
+              open(name, 'w').write(svg)
+      # Force-pushed as a single commit, so daily images never pile up in the history of main.
+      - name: Publish to the output branch
+        working-directory: dist
+        env:
+          REMOTE: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}
+        run: |
+          git init -q -b output
+          git add snake.svg snake-dark.svg
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -qm 'Update contribution snake'
+          git push -qf "$REMOTE" output
